@@ -17,7 +17,7 @@ jobs:
 
   complete:
     if: always()
-    needs: [prepare, cargo, go, action-test]
+    needs: [prepare, cargo, go, validate, action-test]
     runs-on: ubuntu-latest
     steps:
     - if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
@@ -82,10 +82,13 @@ jobs:
       run: cargo install --target-dir ~/.cargo/target --root . --locked --version ${{ matrix.crate.version }} ${{ matrix.crate.name }}
     - if: steps.check.outputs.exists == 'false'
       run: tar cvfz $ASSET_NAME -C bin .
+    - run: ls -la
+    - run: tar tzvf "$ASSET_NAME"
     - uses: actions/upload-artifact@v7
       with:
-        name: ${{ matrix.crate.name }}-${{ matrix.crate.version }}-${{ matrix.runs-on }}
-        path: '*.tar.gz'
+        name: ${{ matrix.crate.name }}-${{ matrix.crate.version }}-${{ runner.os }}-${{ runner.arch }}
+        path: ${{ matrix.crate.name }}-${{ matrix.crate.version }}-${{ runner.os }}-${{ runner.arch }}.tar.gz
+        if-no-files-found: error
 
   go:
     needs: prepare
@@ -126,10 +129,13 @@ jobs:
       run: GOBIN="$PWD/bin" go install ${{ matrix.package.import-path }}@v${{ matrix.package.version }}
     - if: steps.check.outputs.exists == 'false'
       run: tar cvfz $ASSET_NAME -C bin .
+    - run: ls -la
+    - run: tar tzvf "$ASSET_NAME"
     - uses: actions/upload-artifact@v7
       with:
-        name: ${{ matrix.package.name }}-${{ matrix.package.version }}-${{ matrix.runs-on }}
-        path: '*.tar.gz'
+        name: ${{ matrix.package.name }}-${{ matrix.package.version }}-${{ runner.os }}-${{ runner.arch }}
+        path: ${{ matrix.package.name }}-${{ matrix.package.version }}-${{ runner.os }}-${{ runner.arch }}.tar.gz
+        if-no-files-found: error
 
   # Test the action from the branch under test before it merges, installing a
   # binary from the latest release, because release-test only runs on main
@@ -165,9 +171,30 @@ jobs:
         ref: ${{ steps.release.outputs.result }}
     - run: wasm-cs -V
 
+  validate:
+    needs: [prepare, cargo, go]
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/download-artifact@v8
+    - run: |
+        set -euo pipefail
+        expected=$(jq -rn --argjson cargo "$CARGO" --argjson go "$GO" \
+          '($cargo + $go)[] as $t | ("Linux-X64", "Linux-ARM64", "macOS-X64", "macOS-ARM64", "Windows-X64") | "\($t.name)-\($t.version)-\(.)"')
+        diff <(sort <<<"$expected") <(ls -A | sort)
+        for a in $expected; do
+          if [ "$(ls -A "$a")" != "$a.tar.gz" ]; then
+            echo "::error::artifact $a must hold only $a.tar.gz"
+            exit 1
+          fi
+        done
+        sha256sum */*.tar.gz
+      env:
+        CARGO: ${{ needs.prepare.outputs.cargo }}
+        GO: ${{ needs.prepare.outputs.go }}
+
   release-create:
     if: github.ref_name == 'main'
-    needs: [prepare, cargo, go]
+    needs: [prepare, cargo, go, validate]
     runs-on: ubuntu-latest
     permissions:
       contents: write
