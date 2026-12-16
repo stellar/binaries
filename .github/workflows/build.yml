@@ -12,6 +12,7 @@ concurrency:
   cancel-in-progress: true
 
 permissions: {}
+cache-mode: none
 
 jobs:
 
@@ -77,9 +78,7 @@ jobs:
         rustup update
         rustc -V
     - if: steps.check.outputs.exists == 'false'
-      uses: stellar/actions/rust-cache@main
-    - if: steps.check.outputs.exists == 'false'
-      run: cargo install --target-dir ~/.cargo/target --root . --locked --version ${{ matrix.crate.version }} ${{ matrix.crate.name }}
+      run: cargo install --root . --locked --version ${{ matrix.crate.version }} ${{ matrix.crate.name }}
     - if: steps.check.outputs.exists == 'false'
       run: tar cvfz $ASSET_NAME -C bin .
     - run: ls -la
